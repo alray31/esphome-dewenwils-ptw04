@@ -37,6 +37,9 @@ substitutions:
   # Defaults - override them in your own YAML
   name: dewenwils-ptw04
   friendly_name: "Dewenwils PTW04"
+  # Names of the wifi_info text sensors (nested, so they can't use !extend)
+  ip_address_name: "IP Address"
+  ssid_name: "SSID"
 
 esphome:
   name: ${name}
@@ -259,6 +262,7 @@ button:
 sensor:
   - platform: uptime
     name: "Uptime"
+    id: uptime_sensor
 
   - platform: wifi_signal
     name: "WiFi Signal dBm"
@@ -269,13 +273,18 @@ sensor:
   - platform: copy
     source_id: wifi_signal_dbm
     name: "WiFi Signal"
+    id: wifi_signal_pct
     unit_of_measurement: "%"
+    device_class: ""        # drop signal_strength inherited from wifi_signal (dBm only)
+    state_class: measurement
+    icon: "mdi:wifi"
+    accuracy_decimals: 0
     filters:
       - lambda: return min(max(2 * (x + 100.0), 0.0), 100.0);
 
 text_sensor:
   - platform: wifi_info
     ip_address:
-      name: "IP Address"
+      name: "${ip_address_name}"
     ssid:
-      name: "SSID"
+      name: "${ssid_name}"
