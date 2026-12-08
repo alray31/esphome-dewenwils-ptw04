@@ -3,6 +3,12 @@
 # PCB: RT-PTW01-1.0 / SoC: BK7231N (LibreTiny)
 # https://github.com/alray31/esphome-dewenwils-ptw04
 # ============================================================
+# This file is the device PACKAGE. Do not copy it: reference it
+# from your own small YAML (see dewenwils-ptw04-minimal.yaml).
+# ESPHome then downloads the latest version from GitHub every
+# time the firmware is compiled, so fixes and new features in
+# this repository reach every device at its next update.
+# ============================================================
 # Confirmed GPIO Map:
 #   P24 -> OUTPUT -> Relay L1 SET   (active LOW, inverted: true)
 #   P26 -> OUTPUT -> Relay L1 RESET (active LOW, inverted: true)
@@ -12,7 +18,7 @@
 #   P14 -> OUTPUT -> Relay L3 RESET (active LOW, inverted: true) *** not used on SHOWT01F ***
 #   P21 -> OUTPUT -> LED Load (D2 red)
 #   P22 -> OUTPUT -> LED Power (D1)
-#   P23 -> OUTPUT -> LED WiFi (D3 blue) - ESPHome status_led
+#   P23 -> OUTPUT -> LED WiFi (D3 blue) - steady ON when WiFi connected
 #   P28 -> INPUT  -> Physical button (SW1)
 #
 # Bistable (latching) relay logic — two independent relays:
@@ -27,56 +33,46 @@
 #   P2, P3, P4, P5, P10, P11, P25, P27
 # ============================================================
 
-esphome:
+substitutions:
+  # Defaults - override them in your own YAML
   name: dewenwils-ptw04
   friendly_name: "Dewenwils PTW04"
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  name_add_mac_suffix: false
+  project:
+    name: alray31.dewenwils-ptw04
+    version: "2.0.0"
   on_boot:
     priority: -100  # After all components are fully initialized
     then:
+      - output.turn_on: led_power
+      # Apply the "Power On Behavior" selection.
+      # The load switch has restore_mode: DISABLED, so this is the ONLY
+      # place where the relays are driven at boot (no unwanted pulse).
       - if:
           condition:
-            lambda: 'return id(power_on_behavior).current_option() == "Always OFF";'
-          then:
-            - switch.turn_off: load_switch
-            - output.turn_on: relay_l1_reset
-            - output.turn_on: relay_l2_reset
-            - delay: 100ms
-            - output.turn_off: relay_l1_reset
-            - output.turn_off: relay_l2_reset
-            - output.turn_off: led_load
-      - if:
-          condition:
-            lambda: 'return id(power_on_behavior).current_option() == "Always ON";'
+            lambda: 'return id(power_on_behavior).current_option() == std::string("Always ON");'
           then:
             - switch.turn_on: load_switch
-            - output.turn_on: relay_l1_set
-            - output.turn_on: relay_l2_set
-            - delay: 100ms
-            - output.turn_off: relay_l1_set
-            - output.turn_off: relay_l2_set
-            - output.turn_on: led_load
-      - if:
-          condition:
-            lambda: 'return id(power_on_behavior).current_option() == "Restore last state";'
-          then:
+          else:
             - if:
                 condition:
-                  switch.is_on: load_switch
+                  lambda: |-
+                    return id(power_on_behavior).current_option() == std::string("Restore last state")
+                           && id(load_last_state);
                 then:
-                  - output.turn_on: relay_l1_set
-                  - output.turn_on: relay_l2_set
-                  - delay: 100ms
-                  - output.turn_off: relay_l1_set
-                  - output.turn_off: relay_l2_set
-                  - output.turn_on: led_load
+                  - switch.turn_on: load_switch
                 else:
-                  - output.turn_on: relay_l1_reset
-                  - output.turn_on: relay_l2_reset
-                  - delay: 100ms
-                  - output.turn_off: relay_l1_reset
-                  - output.turn_off: relay_l2_reset
-                  - output.turn_off: led_load
-      - output.turn_on: led_power
+                  - switch.turn_off: load_switch
+
+# Lets the ESPHome dashboard "adopt" the device and generate a small
+# YAML that points to this package.
+dashboard_import:
+  package_import_url: github://alray31/esphome-dewenwils-ptw04/dewenwils-ptw04.yaml@main
+  import_full_config: false
 
 bk72xx:
   board: generic-bk7231n-qfn32-tuya
@@ -84,22 +80,26 @@ bk72xx:
 logger:
   baud_rate: 0  # Disables UART2 logger, freeing P26/P27 for relay GPIOs
 
+# API / WiFi credentials and passwords are defined in YOUR yaml
+# (secrets cannot be read from a remote package).
 api:
-  encryption:
-    key: !secret api_encryption_key
 
 ota:
   - platform: esphome
-    password: !secret ota_password
+    id: ota_esphome
 
 wifi:
-  ssid: !secret wifi_ssid
-  password: !secret wifi_password
   ap:
     ssid: "PTW04 Fallback Hotspot"
-    password: !secret ap_password
 
 captive_portal:
+
+# Last load state, saved to flash (used by "Restore last state")
+globals:
+  - id: load_last_state
+    type: bool
+    restore_value: true
+    initial_value: "false"
 
 # ============================================================
 # OUTPUTS
@@ -142,19 +142,28 @@ output:
     id: led_power
     pin: P22
 
+  # WiFi LED (D3 blue) - see "WiFi LED" section below
+  - platform: gpio
+    id: led_wifi
+    pin: P23
+
 # ============================================================
-# WiFi LED (D3) - ESPHome status_led
-# Fast blink  = no WiFi connection
-# Slow blink  = WiFi connected, API disconnected
-# Off         = WiFi + Home Assistant API connected
+# WiFi LED (D3)
+# Steady ON   = connected to WiFi
+# Fast blink  = not connected to WiFi (or fallback hotspot active)
 # ============================================================
 
-light:
-  - platform: status_led
-    name: "WiFi LED"
-    id: wifi_led
-    pin: P23
-    internal: true
+interval:
+  - interval: 250ms
+    then:
+      - lambda: |-
+          static bool blink = false;
+          if (wifi::global_wifi_component->is_connected()) {
+            id(led_wifi).turn_on();
+          } else {
+            blink = !blink;
+            if (blink) id(led_wifi).turn_on(); else id(led_wifi).turn_off();
+          }
 
 # ============================================================
 # SWITCH - Load control
@@ -167,8 +176,11 @@ switch:
     id: load_switch
     icon: "mdi:power"
     optimistic: true
-    restore_mode: RESTORE_DEFAULT_OFF  # Actual behavior managed by select
+    restore_mode: DISABLED  # Boot state is applied by on_boot from the select
     turn_on_action:
+      - globals.set:
+          id: load_last_state
+          value: "true"
       - output.turn_on: relay_l1_set
       - output.turn_on: relay_l2_set
       - delay: 100ms
@@ -176,6 +188,9 @@ switch:
       - output.turn_off: relay_l2_set
       - output.turn_on: led_load
     turn_off_action:
+      - globals.set:
+          id: load_last_state
+          value: "false"
       - output.turn_on: relay_l1_reset
       - output.turn_on: relay_l2_reset
       - delay: 100ms
@@ -185,7 +200,7 @@ switch:
 
 # ============================================================
 # SELECT - Power on behavior
-# Exposed natively in the HA device page under Controls
+# Exposed natively in the HA device page under Configuration
 # Selection is saved to device flash memory
 # ============================================================
 
@@ -200,6 +215,8 @@ select:
     initial_option: "Always OFF"
     optimistic: true
     restore_value: true
+    entity_category: config
+    icon: "mdi:power-settings"
 
 # ============================================================
 # PHYSICAL BUTTON (SW1)

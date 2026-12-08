@@ -1,0 +1,39 @@
+# ============================================================
+# Dewenwils PTW04 - minimal user configuration
+# https://github.com/alray31/esphome-dewenwils-ptw04
+# ============================================================
+# Copy this file into your ESPHome configuration folder and
+# adjust the values below. Everything else (relays, LEDs, button,
+# power-on behavior...) comes from the package on GitHub and is
+# downloaded again at every compile, so your device gets the
+# latest version of the firmware each time you click "Install".
+# ============================================================
+
+substitutions:
+  name: dewenwils-ptw04            # hostname (lowercase, digits, dashes)
+  friendly_name: "Dewenwils PTW04" # name shown in Home Assistant
+
+packages:
+  dewenwils_ptw04:
+    url: https://github.com/alray31/esphome-dewenwils-ptw04
+    ref: main
+    files: [dewenwils-ptw04.yaml]
+    refresh: 0s   # always fetch the latest version when compiling
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - id: !extend ota_esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    password: !secret ap_password
