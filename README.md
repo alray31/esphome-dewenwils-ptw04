@@ -296,6 +296,25 @@ wifi:
 
 Anything defined in your YAML is merged on top of the package, so you can still add or override components (for example a `web_server:`, a different `logger` level, extra sensors) without forking the repository. To lock your devices to a specific version instead of following the latest changes, replace `ref: main` with a tag or commit hash.
 
+### Renaming entities
+
+Most entities have an `id`, so you can rename them (or change their icon) from your own YAML with `!extend`, for example:
+
+```yaml
+switch:
+  - id: !extend load_switch
+    name: "Heater"
+    icon: "mdi:radiator"
+
+sensor:
+  - id: !extend wifi_signal_pct
+    name: "My WiFi Signal"
+```
+
+Available ids: `load_switch`, `power_on_behavior`, `btn_onoff`, `restart_button`, `wifi_signal_pct`, `uptime_sensor`. The IP address and SSID text sensors are renamed with the `ip_address_name` and `ssid_name` substitutions.
+
+> Renaming an entity creates a new entity in Home Assistant (the old one becomes unavailable and can be deleted).
+
 ### ESPHome dashboard adoption
 
 The package declares `dashboard_import`, so a device flashed with this firmware and detected on the network can be **adopted** from the ESPHome dashboard: it will generate a small YAML that points to this package automatically.
