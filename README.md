@@ -22,6 +22,7 @@ ESPHome firmware for the Dewenwils PTW04 / SHOWT01F 240VAC 40A 3HP Smart Timer B
 - [Flashing Prerequisites](#flashing-prerequisites)
 - [Flashing Procedure](#flashing-procedure)
 - [ESPHome Configuration](#esphome-configuration)
+- [Updating the Firmware](#updating-the-firmware)
 - [Home Assistant Integration](#home-assistant-integration)
 - [Behavior & Features](#behavior--features)
 - [Credits](#credits)
@@ -95,7 +96,7 @@ Back:
 | **SW1** | Push button (ON/OFF + reset) |
 | **D1** | Power LED — controlled by P22 on BK7231N |
 | **D2** | Load LED (red) — indicates relay state, controlled by P21 |
-| **D3** | WiFi LED (blue) — ESPHome status_led, controlled by P23 |
+| **D3** | WiFi LED (blue) — steady ON when connected to WiFi, controlled by P23 |
 | **J5** | Output connector: `VIN, OUT1+, OUT1-, OUT2+, OUT2-, OUT3+, OUT3-, GND` |
 
 #### UART Test Points (clearly silkscreened on PCB)
@@ -128,7 +129,7 @@ All GPIOs confirmed through empirical testing after firmware dump analysis.
 | **P16** | OUTPUT | Relay L3 SET   | Active LOW — latches relay L3 ON via NPN transistor  |
 | **P21** | OUTPUT | LED Load (D2 red) | Active HIGH |
 | **P22** | OUTPUT | LED Power (D1) | Active HIGH — always ON when powered |
-| **P23** | OUTPUT | LED WiFi (D3 blue) | Active HIGH — ESPHome status_led |
+| **P23** | OUTPUT | LED WiFi (D3 blue) | Active HIGH — steady ON when WiFi connected, fast blink otherwise |
 | **P28** | INPUT | Button SW1 | Active LOW — INPUT_PULLUP |
 
 <img width="602" height="568" alt="image" src="https://github.com/user-attachments/assets/13fba3ef-310f-419f-94dc-fac85449f8fb" />
@@ -234,14 +235,14 @@ The following method was used successfully on this device:
 
 ### Step 5 — Flash ESPHome Firmware
 
-1. In ESPHome dashboard, create a new device using the provided YAML configuration in this repo. Make sure to change the WiFi, OTA and hotspot credentiels to fit your needs.
-2. Click **Install** → **Manual download**, ESPHome will compiles the firmware.
+1. In the ESPHome dashboard, create a new device and paste the content of [`dewenwils-ptw04-minimal.yaml`](dewenwils-ptw04-minimal.yaml) (see [ESPHome Configuration](#esphome-configuration)). Set the `name` / `friendly_name` substitutions and make sure the secrets (`api_encryption_key`, `ota_password`, `wifi_ssid`, `wifi_password`, `ap_password`) exist in your ESPHome `secrets.yaml`.
+2. Click **Install** → **Manual download**, ESPHome will compile the firmware (the device package is downloaded from this GitHub repository during the compile).
 <img width="300" height="239" alt="image" src="https://github.com/user-attachments/assets/dd984729-c4c5-4577-9f38-9ec5b28e0642" />
 
-3.  → select **UF2 Package** and downloads the .uf2 firmware
+3. Select **UF2 Package** and download the .uf2 firmware
 <img width="283" height="300" alt="image" src="https://github.com/user-attachments/assets/be595fa5-0c98-4783-83e8-d5e7da45dcee" />
 
-5. In ltchiptool, select the downloaded `.uf2` and flash it to the device, use the same method as steps 4.2 to trigger download mode if the control board exited download mode (if the board was disconnected between steps 4 and 5).
+4. In ltchiptool, select the downloaded `.uf2` and flash it to the device, use the same method as steps 4.2 to trigger download mode if the control board exited download mode (if the board was disconnected between steps 4 and 5).
 
 
 
@@ -249,17 +250,80 @@ The following method was used successfully on this device:
 
 ## ESPHome Configuration
 
-> See [dewenwils-ptw04.yaml](dewenwils-ptw04.yaml) for the complete configuration.
+The firmware is split in two files:
+
+| File | Role |
+|------|------|
+| [`dewenwils-ptw04.yaml`](dewenwils-ptw04.yaml) | **Device package** — relays, LEDs, button, power-on behavior, sensors. Maintained in this repository. **Do not copy it.** |
+| [`dewenwils-ptw04-minimal.yaml`](dewenwils-ptw04-minimal.yaml) | **Your configuration** — device name, WiFi and API/OTA credentials. Copy this one into your ESPHome folder. |
+
+Your YAML pulls the device package directly from GitHub as an ESPHome [remote package](https://esphome.io/components/packages.html#remote-git-packages):
+
+```yaml
+substitutions:
+  name: dewenwils-ptw04            # hostname (lowercase, digits, dashes)
+  friendly_name: "Dewenwils PTW04" # name shown in Home Assistant
+
+packages:
+  dewenwils_ptw04:
+    url: https://github.com/alray31/esphome-dewenwils-ptw04
+    ref: main
+    files: [dewenwils-ptw04.yaml]
+    refresh: 0s   # always fetch the latest version when compiling
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - id: !extend ota_esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    password: !secret ap_password
+```
+
+> **Note:** Secrets (`!secret`) must stay in your own YAML — ESPHome cannot resolve secrets that are inside a remote package.
+
+### Customizing
+
+Anything defined in your YAML is merged on top of the package, so you can still add or override components (for example a `web_server:`, a different `logger` level, extra sensors) without forking the repository. To lock your devices to a specific version instead of following the latest changes, replace `ref: main` with a tag or commit hash.
+
+### ESPHome dashboard adoption
+
+The package declares `dashboard_import`, so a device flashed with this firmware and detected on the network can be **adopted** from the ESPHome dashboard: it will generate a small YAML that points to this package automatically.
 
 ### Key Configuration Decisions
 
 | Setting | Value | Reason |
 |---------|-------|--------|
 | `baud_rate: 0` | 0 | Disables UART2 logger, freeing P26/P27 for relay GPIOs |
-| `restore_mode` | `RESTORE_DEFAULT_OFF` | Actual power-on behavior managed by the select entity |
+| Load switch `restore_mode` | `DISABLED` | The boot state is applied only once, by `on_boot`, from the "Power On Behavior" select — no unwanted relay pulse at boot |
+| Last load state | `globals` with `restore_value: true` | Saved to flash, used by the "Restore last state" option |
 | `on_boot priority` | -100 | Ensures all components are fully initialized before boot actions run |
 | Relay logic | Bistable impulse | 100ms SET/RESET pulses — relays hold state without continuous power |
 | Relay pins | `inverted: true` | Relay drivers are active LOW (NPN transistor logic) |
+| WiFi LED | GPIO output + `interval` | Steady ON when connected, fast blink otherwise (replaces ESPHome `status_led`) |
+
+---
+
+## Updating the Firmware
+
+Because the device package is fetched from GitHub at every compile (`refresh: 0s`), any change pushed to this repository reaches your device the next time you update it:
+
+1. In the ESPHome dashboard (or the ESPHome add-on in Home Assistant), click **Install** → **Wirelessly** on your PTW04 (or **Update** / **Update All**).
+2. ESPHome downloads the latest `dewenwils-ptw04.yaml` from this repository, compiles it with your own settings and flashes it over the air.
+
+No need to copy or download a new YAML file.
+
+> **Upgrading from the old single-file YAML:** replace the content of your device YAML with [`dewenwils-ptw04-minimal.yaml`](dewenwils-ptw04-minimal.yaml), keep the same `name`, and do one wireless install. Your "Power On Behavior" selection is preserved (same options). The saved load state starts at OFF once after this upgrade.
 
 ---
 
@@ -272,7 +336,7 @@ After flashing, power the control board via the USB-TTL adapter and wait for it 
 | Entity | Type | Description |
 |--------|------|-------------|
 | Load | Switch | Main load control (both relays simultaneously) |
-| Power On Behavior | Select | Configures load state after power cycle — Always OFF / Restore last state / Always ON |
+| Power On Behavior | Select (Configuration) | Configures load state after power cycle — Always OFF / Restore last state / Always ON |
 | Button | Binary Sensor | Physical button state |
 | WiFi Signal | Sensor | WiFi signal strength in % |
 | IP Address | Text Sensor | Current IP address |
@@ -290,16 +354,14 @@ After flashing, power the control board via the USB-TTL adapter and wait for it 
 |-----|-------|------|----------|
 | D1 Power | Green | P22 (active HIGH) | ON whenever the device is powered |
 | D2 Load | Red | P21 (active HIGH) | ON when the load (relays) is active |
-| D3 WiFi | Blue | P23 (active HIGH) | ESPHome status LED — see below |
+| D3 WiFi | Blue | P23 (active HIGH) | WiFi status — see below |
 
-**WiFi LED (D3) behavior with ESPHome status_led:**
+**WiFi LED (D3) behavior:**
 
 | D3 State | Meaning |
 |----------|---------|
-| Blinking fast | No WiFi connection / booting |
-| Blinking slow | WiFi connected, API disconnected |
-| OFF | WiFi + Home Assistant API connected |
-| Blinking during OTA | Firmware update in progress |
+| Steady ON | Connected to WiFi |
+| Blinking fast | Not connected to WiFi / booting / fallback hotspot active |
 
 ### Physical Button (SW1)
 
@@ -312,12 +374,12 @@ After flashing, power the control board via the USB-TTL adapter and wait for it 
 
 - **Configurable power-on behavior:** The "Power On Behavior" select entity in HA controls what happens after any power cycle or restart — three options are available directly from the device page in Home Assistant, no reflashing required:
   - **Always OFF** *(default, recommended for heaters and safety-critical loads)* — both relays are forced OFF at every boot via a RESET pulse, regardless of previous state
-  - **Restore last state** — relays resume the state they were in before the power was cut, stored in device flash memory
+  - **Restore last state** — relays resume the state they were in before the power was cut (last state saved to device flash memory)
   - **Always ON** — both relays are forced ON at every boot via a SET pulse
 
 - **Dual-phase switching:** Both relays (L1 and L2) always switch simultaneously, safely interrupting both phases of the 240VAC circuit.
 
-- **Bistable relay safety:** Because the relays are bistable (latching), they maintain their physical position even during a power failure. The boot RESET pulse ensures a known-good state is applied on every startup.
+- **Bistable relay safety:** Because the relays are bistable (latching), they maintain their physical position even during a power failure. A single SET or RESET pulse is applied at every boot according to the "Power On Behavior" option, so the relays are always in a known state after startup.
 
 ### Wiring Diagram (240VAC Single Load)
 
